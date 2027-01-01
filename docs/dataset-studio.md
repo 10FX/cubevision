@@ -81,7 +81,7 @@ Changes autosave. **Undo** reverses recent frame decisions within the current re
   on visible stickers and a turn probability no higher than 50%. Neither guarantees a correct label.
   Include some verified difficult frames the model misses to avoid selecting only easy examples.
 
-Beta 1 and 2 sessions open in beta 3. A previously confirmed no-turn take starts with all usable frames kept.
+Studio 0.6.0 can open recordings from all three betas. A previously confirmed no-turn take starts with all usable frames kept.
 Saving edits upgrades the session to version 2. Keep a copy to reopen it in beta 1.
 
 ## Review turns

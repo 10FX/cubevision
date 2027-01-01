@@ -13,11 +13,18 @@ rewritten in Rust so that it runs faster on a PC, with the GPU you have (NVIDIA,
 CPU alone. It is a technical showcase: clone it, build it, and see what it does and how. For everyday
 use (timer, reconstructions, community), use ChronoCube.
 
-> **Dataset Studio beta for Windows x64**
-> Download [cubevision-windows-x64.zip](https://github.com/10FX/cubevision/releases/download/v0.6.0-beta.3/cubevision-windows-x64.zip),
-> extract it to a new folder and run `cubevision.exe`. Select **Open Studio** and try **Single turns**.
-> The zip includes the v8 reader. See the [capture guide](docs/dataset-studio.md).
-> Real recordings need review. The [stable release](https://github.com/10FX/cubevision/releases/latest) still uses v7.
+> **Cubevision 0.6.0 for Windows x64**
+>
+> [Download the full Windows package](https://github.com/10FX/cubevision/releases/download/v0.6.0/cubevision-windows-x64.zip).
+> Extract the entire folder in a writable location and open `cubevision.exe`. The app includes the V8 reader,
+> DirectML and OpenVINO. Try **Open Studio → Review recordings → take-demo** without a webcam.
+>
+> Ready to collect data? Select **Guided session** and follow the [capture guide](docs/dataset-studio.md).
+> Review your labels before exporting. All recordings stay local.
+>
+> **Upgrading from a 0.6.0 beta?** Close the app and extract the [small update](https://github.com/10FX/cubevision/releases/download/v0.6.0/cubevision-update-0.6.0.zip)
+> next to the existing executable. Keep the models, runtimes and your `cubevision-studio` folder.
+> For 0.5.0 or earlier, use the full package in a fresh folder.
 
 ## Contents
 
@@ -36,7 +43,7 @@ use (timer, reconstructions, community), use ChronoCube.
 
 ## Results
 
-Video mode, with the released models (detector v4, reader v7), which were trained on rendered images only:
+These measurements come from video mode in 0.5.0 with detector v4 and reader v7. Version 0.6.0 ships reader v8.
 
 | Videos | Followed to the solved cube | Every move right |
 |---|---|---|
@@ -67,7 +74,11 @@ is still open, not how wide it is.
 
 ## What it does
 
-Two independent modes.
+**Dataset Studio** guides you through six passes of 50 recordings. Pick a setup, record drills or
+full solves, compare the proposed moves with a 3D replay and export only the reviewed frames.
+The [Studio guide](docs/dataset-studio.md) explains the 12 modes, keyboard shortcuts and export format.
+
+**Classic Label** remains available under Dataset Studio on the home screen for one-turn prompts with manual timing.
 
 **Live: `cubevision live`.** Point the webcam at a solved cube, white on top and green in front, and
 turn it. Each move is written 10 frames after you make it (a third of a second at 30 fps), once the
@@ -172,7 +183,7 @@ back to the CPU.
 
 ## Running it
 
-On Windows the release's zip holds everything. `cubevision.exe` opens the window on its first screen:
+The Windows package includes everything for webcam capture and the demo. Video import also uses FFmpeg and ffprobe.
 
 - **Live**, **Video**, **Dataset Studio** and the classic **Label** mode start from there. A video is dropped on the window or chosen, its
   scramble typed in.
@@ -184,9 +195,9 @@ On Windows the release's zip holds everything. `cubevision.exe` opens the window
 - What a mode lacks is said on that screen with the way to get it: ffmpeg for the video mode (a button
   installs it with winget), the models when the folder is empty (a button downloads them).
 
-The same modes are commands (`cubevision live`, `video`, `studio`, `label`), which need no script either. The zip
-also holds a `README.txt` and `test.bat`, which tries every engine and the camera and writes what each
-gives, or its error, to `results.txt` (`cubevision check --device … [--with-camera]` from the sources).
+Run `cubevision live`, `cubevision video`, `cubevision studio` or `cubevision label` from a terminal.
+Use `cubevision check --device directml` to test the GPU. Add `--with-camera` to include webcam capture.
+The Windows package includes `README.md` and the French guide `LIRE-MOI.txt`.
 
 The window is set in [Rubik](https://fonts.google.com/specimen/Rubik) and uses the cube's own colours:
 a mode each (green, blue, orange), and each move as a chip marked with the colour of the face it turns.
@@ -277,8 +288,8 @@ The first OpenVINO start compiles the models for the GPU (a minute); it is kept 
 | Model | Network | Input | Trained on |
 |---|---|---|---|
 | Detector v4 | SSDLite320, MobileNetV3 | whole frame, 320×320 | torchvision's COCO weights, then Blender renders |
-| Reader v8 (beta) | MobileNetV4 conv large | crop of the cube, 256×256 | ImageNet backbone, then Blender renders |
-| Reader v7 (stable) | MobileNetV4 conv medium | crop of the cube, 224×224 | timm's ImageNet backbone, then 646,053 Blender renders |
+| Reader v8 (0.6.0) | MobileNetV4 conv large | crop of the cube, 256×256 | ImageNet backbone, then Blender renders |
+| Reader v7 (0.5.0) | MobileNetV4 conv medium | crop of the cube, 224×224 | timm's ImageNet backbone, then 646,053 Blender renders |
 
 The renders are synthetic cubes in random states, with 3D hands, lighting and blur, drawn by Blender
 over background photos from [COCO](https://cocodataset.org). No real footage of anyone is used. COCO
@@ -288,7 +299,7 @@ whoever wants to retrain.
 On 39 synthetic test solves, v7 reconstructs 31 exactly; on 5 real ones it follows 1 to the end (see the
 [results](#results)). ChronoCube uses a variant fine-tuned on real footage, which is not published.
 
-**Beta download** — `cubevision-models-v8.zip` in the
+**Models for source builds** — `cubevision-models-v8.zip` in the
 [releases](https://github.com/10FX/cubevision/releases) (Apache-2.0). Unzip it and name its folder in
 `CUBE_MODELS`. It holds the detector and the reader in fp16 (GPU) and fp32 (CPU), and their metadata
 with validation figures and SHA-256 sums. `cubevision fetch-models` downloads and checks them for you.
@@ -315,11 +326,8 @@ The prototype, on a desktop (RTX 5060 Ti, i5-12400F) and a laptop (Core Ultra 5 
 The prototype in [`spikes/capture-infer`](spikes/capture-infer) is a measuring tool: it prints JSON and
 does not show moves yet. Its program is called `spike`.
 
-On Windows, the ready-made zip of the [latest release](https://github.com/10FX/cubevision/releases/latest)
-is the quickest way: `spike.exe`, ONNX Runtime with DirectML (Intel, AMD and NVIDIA GPUs) and with OpenVINO
-(Intel GPUs, NPUs and processors), the models, and `test.bat`, which runs the commands below and writes
-`results.txt`. Its `README.txt` shows
-how to run them by hand. The rest of this section builds from source.
+This section describes the historical `spike` tool. The current [Windows release](https://github.com/10FX/cubevision/releases/latest)
+runs `cubevision.exe`. To reproduce the prototype measurements, use the sources below.
 
 ### Requirements
 
@@ -592,8 +600,8 @@ known, and telling it from these records is the next step.
    see [training/README.md](training/README.md).
 7. A larger reader for the PC, trained on renders only: v8 (`training/configs/v8.yaml`, MobileNetV4-conv-large at
    256 px) is trained and reads 87.9 % of the quarter turns of 26 synthetic solves exactly, where v7 reads 83.5 %;
-   on 5 real solves it does no better than v7 ([results](#results)). Available in the Dataset Studio beta.
-8. Real images labelled by `cubevision label`, and a reader trained on them.
+   on 5 real solves it does no better than v7 ([results](#results)). Included in 0.6.0.
+8. Dataset Studio and its reviewed frame exports shipped in 0.6.0. Training on reviewed examples remains future work.
 
 ## Licence
 

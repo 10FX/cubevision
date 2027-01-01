@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-/// Pin beta builds to their own reader. GitHub's latest release still ships v7.
+/// Pin each build to the matching reader archive on its own release.
 pub const URL: &str =
     concat!("https://github.com/10FX/cubevision/releases/download/v", env!("CARGO_PKG_VERSION"), "/cubevision-models-v8.zip");
 
