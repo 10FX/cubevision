@@ -1,4 +1,5 @@
 //! Dataset Studio runs inference on a worker; the UI only consumes the latest preview.
+mod guided;
 mod strip;
 use super::capture::{Capture, Controls};
 use super::*;
@@ -56,7 +57,12 @@ pub struct Studio {
     device: Option<Device>,
     camera: CameraRequest,
     plan: Plan,
-    library: Value,
+    course: course::Course,
+    course_load_error: Option<String>,
+    guided_menu: bool,
+    step: Option<usize>,
+    review_later: bool,
+    previous_step: Option<(usize, usize)>,
     case: usize,
     video: String,
     folder: String,
@@ -82,12 +88,28 @@ pub struct Studio {
 }
 impl Studio {
     pub fn new(models: PathBuf, device: Option<Device>, camera: CameraRequest, dir: Option<PathBuf>) -> Self {
+        let (course, course_load_error) = match course::Course::load(&directory()) {
+            Ok(c) => (c, None),
+            Err(e) => (course::Course::default(), Some(format!("Cannot load course.json. {e:#}"))),
+        };
         let mut s = Self {
             models,
             device,
             camera,
-            plan: Plan { mode: Mode::Single, scramble: String::new(), expected: String::new(), note: String::new(), pace: String::new() },
-            library: serde_json::from_str(include_str!("../../../../training/cubevision/render/algs.json")).unwrap(),
+            plan: Plan {
+                mode: Mode::Single,
+                scramble: String::new(),
+                expected: String::new(),
+                note: String::new(),
+                guided: None,
+                pace: String::new(),
+            },
+            course,
+            course_load_error,
+            guided_menu: false,
+            step: None,
+            review_later: true,
+            previous_step: None,
             case: 0,
             video: String::new(),
             folder: String::new(),
@@ -112,6 +134,7 @@ impl Studio {
             dirty: false,
         };
         s.configure(Mode::Single);
+        s.guided_menu = dir.is_none();
         s.refresh();
         if let Some(p) = dir {
             s.open(p);
@@ -129,21 +152,12 @@ impl Studio {
         self.recent.sort();
         self.recent.reverse();
     }
-    fn key(&self) -> Option<&'static str> {
-        match self.plan.mode {
-            Mode::Oll => Some("oll"),
-            Mode::Pll => Some("pll"),
-            Mode::F2l => Some("f2l"),
-            _ => None,
-        }
-    }
-    fn algorithm(&mut self) {
-        if let Some(k) = self.key() {
-            self.plan.expected = self.library[k][self.case].as_str().unwrap_or("").into();
-            self.plan.scramble = cube_core::invert_alg(&self.plan.expected);
-        }
-    }
     fn configure(&mut self, m: Mode) {
+        self.guided_menu = false;
+        self.step = None;
+        if self.plan.guided.take().is_some() {
+            self.plan.note.clear();
+        }
         self.plan.mode = m;
         self.case = 0;
         self.using_video = m == Mode::Import;
@@ -158,7 +172,10 @@ impl Studio {
         if m == Mode::Tempo {
             self.plan.pace = "Slow".into();
         }
-        self.algorithm();
+        self.choose_case(0);
+        if m == Mode::Static {
+            self.plan.scramble = course::random(stamp() as u64, 5);
+        }
         self.audit = None;
         self.error.clear();
         self.notice.clear();
@@ -173,6 +190,8 @@ impl Studio {
             Source::Camera(self.camera.clone())
         };
         self.dir = directory().join(format!("take-{}", stamp()));
+        fs::create_dir_all(directory())?;
+        fs::create_dir(&self.dir).context("Could not reserve a fresh take folder")?;
         let cap = Capture { plan: self.plan.clone(), source, models: self.models.clone(), device: self.device, out: self.dir.clone() };
         self.ctrl = Arc::default();
         let ctrl = self.ctrl.clone();
@@ -199,6 +218,8 @@ impl Studio {
         }
         match Take::load(&path) {
             Ok(take) => {
+                self.step = None;
+                self.case = course::cases(take.plan.mode).iter().position(|c| c.variants.contains(&take.plan.expected)).unwrap_or(0);
                 self.dir = path;
                 self.plan = take.plan.clone();
                 self.using_video = self.plan.mode == Mode::Import;
@@ -235,7 +256,12 @@ impl Studio {
             return true;
         }
         if let Some(take) = &self.take
-            && let Err(e) = take.save(&self.dir)
+            && let Err(e) = take.save(&self.dir).and_then(|_| {
+                if dataset::withdraw(&self.dir)?.is_some() {
+                    self.notice = "Previous selection withdrawn. Export again after review.".into();
+                }
+                Ok(())
+            })
         {
             self.error = format!("{e:#}");
             return false;
@@ -248,9 +274,15 @@ impl Studio {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(206.);
+                if t::primary(ui, true, "Guided session", t::LABEL).clicked() {
+                    self.pause();
+                }
+                if ui.button("Review recordings").clicked() {
+                    self.configure(Mode::Import);
+                }
                 ui.label(t::faint("CAPTURE MODE"));
                 for (m, title, _) in MODES {
-                    if ui.add_sized([204., 30.], egui::Button::selectable(self.plan.mode == m, title)).clicked() {
+                    if ui.add_sized([204., 30.], egui::Button::selectable(!self.guided_menu && self.plan.mode == m, title)).clicked() {
                         self.configure(m);
                     }
                 }
@@ -258,23 +290,32 @@ impl Studio {
             ui.add_space(16.);
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width().min(900.));
+                if self.guided_menu {
+                    t::card(ui, Some(t::LABEL), |ui| {
+                        ui.set_width(ui.available_width());
+                        self.guided_menu(ui);
+                    });
+                    return;
+                }
                 t::card(ui, Some(t::LABEL), |ui| {
                     ui.set_width(ui.available_width());
+                    if self.progress(ui) {
+                        return;
+                    }
                     ui.label(t::strong(name(self.plan.mode), 26.));
                     ui.label(t::muted(MODES.iter().find(|m| m.0 == self.plan.mode).unwrap().2));
                     ui.add_space(6.);
-                    if let Some(k) = self.key() {
-                        let n = self.library[k].as_array().unwrap().len();
-                        ui.horizontal(|ui| {
-                            ui.label("Algorithm");
-                            let mut index = self.case + 1;
-                            if ui.add(egui::Slider::new(&mut index, 1..=n)).changed() {
-                                self.case = index - 1;
-                                self.algorithm();
+                    self.variants(ui);
+                    if self.plan.mode == Mode::Static {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("New 5-move setup").clicked() {
+                                self.plan.scramble = course::random(stamp() as u64, 5);
                             }
-                            if ui.button("Next case").clicked() {
-                                self.case = (self.case + 1) % n;
-                                self.algorithm();
+                            if ui.button("Use solved cube").clicked() {
+                                self.plan.scramble.clear();
+                            }
+                            if self.step.is_some() {
+                                ui.label(t::muted("Camera stops after 10 s"));
                             }
                         });
                     }
@@ -300,7 +341,18 @@ impl Studio {
                                 self.plan.scramble = cube_core::invert_alg(&self.plan.expected);
                             }
                         });
-                        ui.add(t::field(&mut self.plan.expected, "Leave empty to reconstruct a free solve"));
+                        if ui.add(t::field(&mut self.plan.expected, "Leave empty to reconstruct a free solve")).changed()
+                            && !course::cases(self.plan.mode).is_empty()
+                            && crate::colours::scramble(&self.plan.expected).is_ok()
+                        {
+                            self.plan.scramble = cube_core::invert_alg(&self.plan.expected);
+                            if let Some(info) = &mut self.plan.guided {
+                                info.case = None;
+                            }
+                        }
+                    }
+                    if self.step.is_some() && self.plan.mode == Mode::Free && ui.button("New scramble").clicked() {
+                        self.plan.scramble = course::random(stamp() as u64, 20);
                     }
                     ui.label("Setup from solved   ·   white on top, green in front");
                     ui.add(t::field(&mut self.plan.scramble, "Already solved"));
@@ -335,6 +387,9 @@ impl Studio {
                         ui.label(t::faint("Local only • 256 px crops and model observations"));
                     });
                 });
+                if self.step.is_some() {
+                    return;
+                }
                 ui.add_space(10.);
                 t::card(ui, None, |ui| {
                     ui.set_width(ui.available_width());
@@ -377,7 +432,8 @@ impl Studio {
             if !self.using_video && t::primary(ui, p.count > 0, "Finish take", t::LABEL).clicked() {
                 self.ctrl.stop.store(true, Ordering::Relaxed);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button("Cancel & retry").on_hover_text("Discard this recording and return to the same setup. Esc also cancels.").clicked()
+            {
                 self.ctrl.cancel.store(true, Ordering::Relaxed);
             }
         });
@@ -386,6 +442,18 @@ impl Studio {
         }
         if let Some((raw, w, h)) = p.preview.take() {
             update_texture(ui, &mut self.texture, egui::ColorImage::from_rgba_unmultiplied([w, h], &raw));
+        }
+        if let Some(info) = &self.plan.guided {
+            ui.label(t::strong(
+                format!("{}    •    {}    •    {}    •    {}", info.place, info.cube, name(self.plan.mode), self.plan.pace),
+                17.,
+            ));
+            if !self.plan.note.is_empty() {
+                ui.label(&self.plan.note);
+            }
+            if self.plan.mode == Mode::Static && !self.using_video {
+                ui.add(egui::ProgressBar::new((p.ms as f32 / 10000.).min(1.)));
+            }
         }
         let moves: Vec<_> = self.plan.expected.split_whitespace().collect();
         if self.plan.mode == Mode::Single && !self.using_video {
@@ -752,9 +820,35 @@ impl Studio {
             self.save();
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.button("New take").clicked() && self.save() {
+            if self.guided_menu
+                && self.take.is_some()
+                && let Some(i) = self.course.passes[self.course.current]
+                    .saved
+                    .iter()
+                    .position(|slot| slot.as_ref().is_some_and(|s| directory().join(s) == self.dir))
+                && ui
+                    .button("Redo this slot")
+                    .on_hover_text("The new recording replaces this link. The old folder stays on disk.")
+                    .clicked()
+                && self.save()
+            {
                 self.take = None;
-                if self.plan.mode == Mode::Tempo {
+                self.prepare(i);
+            }
+            if self.take.is_some() && self.step.is_some() && ui.button("Next exercise").clicked() && self.save() {
+                self.take = None;
+                self.advance();
+            }
+            let again = if self.step.is_some() {
+                "Retry exercise"
+            } else if self.guided_menu {
+                "Back to pass"
+            } else {
+                "New take"
+            };
+            if self.take.is_some() && ui.button(again).clicked() && self.save() {
+                self.take = None;
+                if self.step.is_none() && self.plan.mode == Mode::Tempo {
                     self.plan.pace = match self.plan.pace.as_str() {
                         "Slow" => "Normal",
                         "Normal" => "Fast",
@@ -763,11 +857,17 @@ impl Studio {
                     }
                     .into();
                 }
+                if self.plan.mode == Mode::Static && self.step.is_none() {
+                    self.plan.scramble = course::random(stamp() as u64, 5);
+                }
+                if self.step.is_none() {
+                    self.plan.guided = None;
+                }
                 self.playing = None;
                 self.refresh();
                 self.notice.clear();
             }
-            if self.take.is_some() && t::primary(ui, true, "Export reviewed labels", t::LABEL).clicked() && self.save() {
+            if self.take.is_some() && t::primary(ui, true, "Export selection", t::LABEL).clicked() && self.save() {
                 match self.take.as_ref().unwrap().export(&self.dir) {
                     Ok(path) => self.notice = format!("Saved {}", path.display()),
                     Err(e) => self.error = format!("{e:#}"),
@@ -790,10 +890,13 @@ impl Screen for Studio {
         if self.worker.as_ref().is_some_and(|j| j.is_finished()) {
             let result = self.worker.take().unwrap().join();
             if self.ctrl.cancel.load(Ordering::Relaxed) {
-                self.notice = format!("Cancelled. Unlabelled crops may remain in {}", self.dir.display());
+                self.notice = match fs::remove_dir_all(&self.dir) {
+                    Ok(()) => "Cancelled. Same exercise and setup ready to retry.".into(),
+                    Err(e) => format!("Cancelled. Failed to remove partial draft in {} ({e}).", self.dir.display()),
+                };
             } else {
                 match result {
-                    Ok(Ok(take)) => self.review(take),
+                    Ok(Ok(take)) => self.captured(take),
                     Ok(Err(e)) => self.error = format!("{e:#}"),
                     Err(_) => self.error = "Capture worker stopped".into(),
                 }
@@ -813,6 +916,9 @@ impl Screen for Studio {
             && self.worker.is_none()
             && let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
+            if self.guided_menu || self.step.is_some() {
+                self.configure(Mode::Import);
+            }
             if path.is_dir() || path.ends_with("session.json") || path.ends_with("log.jsonl") {
                 self.open(path);
             } else {
@@ -845,6 +951,74 @@ impl Screen for Studio {
         if let Some(worker) = self.worker.take() {
             self.ctrl.cancel.store(true, Ordering::Relaxed);
             let _ = worker.join();
+            let _ = fs::remove_dir_all(&self.dir);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn guided_sequence_prepares_every_screen_and_remembers_variants() {
+        let mut studio = Studio::new(PathBuf::new(), None, Default::default(), None);
+        studio.course = course::Course::default();
+        let p = &mut studio.course.passes[0];
+        p.cube = "Test cube".into();
+        p.place = "Test location".into();
+        p.saved.resize(course::STEPS, None);
+        studio.course.preferred.insert("OLL 26".into(), 2);
+        let ctx = egui::Context::default();
+        t::install(&ctx);
+        let draw = |s: &mut Studio| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| s.setup(ui));
+            });
+        };
+        draw(&mut studio);
+        studio.prepare(0);
+        for i in 0..course::STEPS {
+            assert_eq!(studio.step, Some(i));
+            draw(&mut studio);
+            let meta = studio.plan.guided.as_ref().unwrap();
+            assert_eq!(meta.step, i + 1);
+            if meta.case.as_deref() == Some("OLL 26") {
+                assert_eq!(studio.plan.expected, course::cases(Mode::Oll)[0].variants[2]);
+                assert_eq!(studio.plan.scramble, cube_core::invert_alg(&studio.plan.expected));
+            }
+            studio.course.passes[0].saved[i] = Some(format!("take-{i}"));
+            studio.advance();
+        }
+        draw(&mut studio);
+        assert!(studio.guided_menu && studio.step.is_none());
+    }
+    #[test]
+    fn cancelled_take_leaves_the_same_exercise_ready() {
+        let root = std::env::temp_dir().join(format!("cubevision-cancel-{}-{}", std::process::id(), stamp()));
+        let mut studio = Studio::new(PathBuf::new(), None, Default::default(), None);
+        studio.course = course::Course::default();
+        studio.course.passes[0].saved.resize(course::STEPS, None);
+        studio.prepare(1);
+        let setup = studio.plan.scramble.clone();
+        studio.dir = root.join("take-10");
+        fs::create_dir_all(studio.dir.join("images")).unwrap();
+        fs::write(studio.dir.join("images/000000.jpg"), b"partial").unwrap();
+        fs::write(root.join("previous"), b"keep").unwrap();
+        studio.ctrl.cancel.store(true, Ordering::Relaxed);
+        studio.worker = Some(std::thread::spawn(|| Err(anyhow::anyhow!("cancelled"))));
+        while !studio.worker.as_ref().unwrap().is_finished() {
+            std::thread::yield_now();
+        }
+        let ctx = egui::Context::default();
+        t::install(&ctx);
+        let _ = ctx.run(Default::default(), |ctx| {
+            studio.show(ctx);
+        });
+        assert_eq!(studio.step, Some(1));
+        assert_eq!(studio.plan.scramble, setup);
+        assert!(studio.worker.is_none() && !studio.dir.exists());
+        assert_eq!(studio.course.passes[0].count(), 0);
+        assert_eq!(fs::read(root.join("previous")).unwrap(), b"keep");
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -4,6 +4,41 @@ Use a normal 3×3 and a webcam. The recognizer works locally. Choose your camera
 then open Dataset Studio. For video import, install FFmpeg and ffprobe on PATH. Use a writable directory.
 The reader is supplied through the usual cubevision models folder. The source tree contains no weights.
 
+## Guided session
+
+Choose a pass from 1 to 6. Enter a location nickname, cube and optional light description.
+**Prepare pass** starts a sequence of 50 recordings. Select a section instead to start there.
+Each location/cube pair uses one pass. Each pass has the following targets.
+
+| Exercise | Takes per pass | Across six passes |
+|---|---:|---:|
+| Calibration | 1 | 6 |
+| Still cube | 5 | 30 |
+| Single turns | 2 × 18 turns | 216 turns |
+| Bursts | 10 | 60 |
+| F2L, OLL, PLL | 5 each | 30 each |
+| Speed ladder | 4 speeds | 24 |
+| Deliberate errors | 5 | 30 |
+| No turn | 3 | 18 |
+| Free solve | 5 | 30 |
+
+Apply the displayed setup from solved before starting each take. For Still cube, use the five-move
+setup or generate another. Guided webcam stills end after ten seconds. Follow the undo hint before
+the next setup. Camera capture always requires **Start recording**. **Finish take** ends a burst or solve.
+
+The case menu has 49 non-dot OLLs, 21 PLLs and 41 F2L cases. Each lists four options. Choose one
+**before** setting up the cube. Its inverse becomes the setup. Your numbered preference is saved.
+You can also type a custom sequence. The library uses the project's CFOP presets plus alternatives
+from triggers, mirrors and inverses. Tests apply every option to the same starting case and check
+the corresponding F2L, orientation or permutation goal.
+
+Leave **Queue next exercise after capture** checked to review later. **Cancel & retry** or Esc during
+capture discards only this attempt and returns to the same setup. **Redo last take** repeats the previous
+exercise. **Do later** leaves a gap for later. **Pause** returns to the six passes. **Resume pass** starts
+at the first missing slot. Numbered links open prior recordings for review or **Redo this slot**.
+Progress counts recordings, independent of export. A replacement keeps the old draft and withdraws its
+previous final selection. Local progress and choices live in `cubevision-studio/course.json`.
+
 ## Collect examples
 
 Start with white up and green facing you. A blank setup means solved. Apply the setup **before** recording.
@@ -35,7 +70,7 @@ Changes autosave. **Undo** reverses recent frame decisions within the current re
 
 - **Calibration**, **Still cube** and **No turn** start with undecided frames. Keep one or more
   to export just that subset. Groups cover one second using recorded timestamps.
-- In the other modes, frames start included. Groups run from one turn start to the next, with
+- In the other modes, frames also start undecided. Groups run from one turn start to the next, with
   the initial hold in the first group. Excluding a crop preserves the movement and its timing.
   The original observations still support realignment. Turn confirmations are still required.
 - **Keep group** and **Skip group** replace all choices in that group, including other pages.
@@ -46,7 +81,7 @@ Changes autosave. **Undo** reverses recent frame decisions within the current re
   on visible stickers and a turn probability no higher than 50%. Neither guarantees a correct label.
   Include some verified difficult frames the model misses to avoid selecting only easy examples.
 
-Beta 1 sessions open in beta 2. A previously confirmed no-turn take starts with all usable frames kept.
+Beta 1 and 2 sessions open in beta 3. A previously confirmed no-turn take starts with all usable frames kept.
 Saving edits upgrades the session to version 2. Keep a copy to reopen it in beta 1.
 
 ## Review turns
@@ -73,13 +108,19 @@ Each recording creates `cubevision-studio/take-…/`. Keep its `images/` directo
 together. The session autosaves valid edits. Opening a classic `log.jsonl` gives a read-only audit
 of completed, non-discarded segments using historical fit scores. It does not rerun inference.
 The app saves local 256 px JPEG crops of detections, which may include hands and background.
-No full webcam video is saved. Cancellation may leave partial crops. Keep recordings private.
+No full webcam video is saved. The app removes the cancelled draft when the capture worker stops. Keep recordings private.
 
-**Export reviewed labels** writes a snapshot to `reviewed.jsonl` with schema `cubevision.temporal.v1`.
+**Export selection** creates `cubevision-studio/final/take-…/` with only the kept JPEGs in
+`images/` and their labels in `reviewed.jsonl` (schema `cubevision.temporal.v1`). For a standalone
+session outside the Studio folder, the output is its own `final/` subfolder. Editing a reviewed
+take withdraws its snapshot from the final set. Export again to apply the new selection. Old snapshots
+stay inside the draft under `.previous-…`. Treat the entire workspace as private. Even the final selection
+can contain identifying details including place, notes, hands or background. Studio never uploads it.
+
 The first line records the plan, reader, warnings, reviewed moves, prompt edits and final solved flag.
 Only included frames are written. The header records both total and included frame counts.
 Each frame keeps its original zero-based `frame_index` and timestamp. Exclusion never deletes JPEGs.
-Read the JSONL file to select training images. The images directory contains all crops. Time is in milliseconds relative to
+The draft keeps the full set of crops. Time is in milliseconds relative to
 the first processed frame. A move occupies [start_ms, end_ms). During a move the stable state is null
 and before/after record both expected states. For a stable crop, state is computed from the setup and
 reviewed moves. Negative examples have no target state. Detector boxes, pose, face predictions, motion

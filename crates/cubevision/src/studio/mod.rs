@@ -2,6 +2,9 @@
 //! transcript are independent. Never turn a failed prompt into ground truth.
 mod align;
 mod capture;
+mod course;
+mod dataset;
+pub use course::ContextInfo;
 mod picks;
 mod ui;
 use crate::label::state_text;
@@ -47,6 +50,8 @@ pub struct Plan {
     pub expected: String,
     pub note: String,
     pub pace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guided: Option<ContextInfo>,
 }
 impl Plan {
     pub fn validate(&self) -> Result<()> {
@@ -185,7 +190,7 @@ impl Take {
         if s.version == 1 {
             if s.quiet_confirmed && s.plan.mode.quiet() {
                 for f in &mut s.frames {
-                    if f.image.is_some() || s.plan.mode == Mode::Negative {
+                    if f.image.is_some() {
                         f.pick = Pick::Keep;
                     }
                 }
@@ -198,6 +203,9 @@ impl Take {
     }
     fn export(&self, dir: &Path) -> Result<PathBuf> {
         self.validate()?;
+        dataset::publish(self, dir)
+    }
+    fn write_labels(&self, dir: &Path, staging: &Path) -> Result<()> {
         let confirmed = self.marks.iter().filter(|m| m.status != Status::Ignored).collect::<Vec<_>>();
         if !self.plan.mode.quiet() {
             ensure!(
@@ -207,20 +215,16 @@ impl Take {
         }
         let included = self.frames.iter().filter(|f| f.included(self.plan.mode));
         let kept = included.clone().count();
-        ensure!(
-            kept > 0 && (self.plan.mode == Mode::Negative || included.clone().any(|f| f.image.is_some())),
-            "Keep at least one usable frame before exporting."
-        );
+        ensure!(kept > 0, "Keep at least one usable frame before exporting.");
         let s = states(&self.plan.scramble, confirmed.iter().map(|m| m.token.as_str()));
         ensure!(confirmed.iter().all(|m| m.end_ms > m.start_ms), "Give every turn a non-empty time window before export.");
         for f in included {
             if let Some(path) = &f.image {
                 ensure!(dir.join(path).is_file(), "Missing crop {path}");
+                fs::copy(dir.join(path), staging.join(path)).with_context(|| format!("Cannot copy {path}"))?;
             }
         }
-        let tmp = dir.join(format!("reviewed.{}.tmp", std::process::id()));
-        let mut out = fs::File::create(&tmp)?;
-        let target = dir.join("reviewed.jsonl");
+        let mut out = fs::File::create(staging.join("reviewed.jsonl"))?;
         writeln!(
             out,
             "{}",
@@ -228,7 +232,7 @@ impl Take {
             "reader":self.reader,"device":self.device,"resolution":self.resolution,"mirrored":self.mirrored,"warnings":self.warnings,
             "prompt_edits":align::differences(&self.plan.expected,&self.marks),
             "ends_solved":s.last()==Some(&Cube::solved().colors()),
-            "total_frames":self.frames.len(),"included_frames":kept,
+            "selection":"explicit","total_frames":self.frames.len(),"included_frames":kept,
             "review":"user","time_unit":"ms","moves":self.marks,"dropped":self.dropped})
         )?;
         for (index, f) in self.frames.iter().enumerate().filter(|(_, f)| f.included(self.plan.mode)) {
@@ -245,9 +249,7 @@ impl Take {
             )?;
         }
         out.sync_all()?;
-        drop(out);
-        fs::rename(tmp, &target)?;
-        Ok(target)
+        Ok(())
     }
 }
 

@@ -70,31 +70,28 @@ impl Strip {
             if ui.add_enabled(self.history.can_undo(), egui::Button::new("Undo")).clicked() {
                 undo = true;
             }
-            if mode.quiet() {
-                if let Some(state) = state.as_ref() {
-                    let tip = "Whole take • up to one match per 250 ms. Preserve previous choices.";
-                    if ui.button("Best 4/s").on_hover_text(tip).clicked() {
-                        let matches = take.best_stills(state);
-                        result.changed = self.history.apply(take, matches, Pick::Keep);
-                    }
-                    let tip = "Whole take • keep undecided crops with at least 80% agreement and no turn detected.";
-                    if ui.button("Keep matches").on_hover_text(tip).clicked() {
-                        let matches = take
-                            .frames
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, f)| f.pick == Pick::Default && f.matches_state(state))
-                            .map(|(i, _)| i)
-                            .collect::<Vec<_>>();
-                        result.changed = self.history.apply(take, matches, Pick::Keep);
-                    }
+            if let Some(state) = state.as_ref() {
+                let tip = "Whole take • up to one match per 250 ms. Preserve previous choices.";
+                if ui.button("Best 4/s").on_hover_text(tip).clicked() {
+                    let matches = take.best_stills(state);
+                    result.changed = self.history.apply(take, matches, Pick::Keep);
                 }
-                let tip = "Whole take • keep undecided frames. Skipped frames stay out.";
-                if ui.button("Keep remaining").on_hover_text(tip).clicked() {
-                    let remaining =
-                        take.frames.iter().enumerate().filter(|(_, f)| f.pick == Pick::Default).map(|(i, _)| i).collect::<Vec<_>>();
-                    result.changed = self.history.apply(take, remaining, Pick::Keep);
+                let tip = "Whole take • keep undecided crops with at least 80% agreement and no turn detected.";
+                if ui.button("Keep matches").on_hover_text(tip).clicked() {
+                    let matches = take
+                        .frames
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, f)| f.pick == Pick::Default && f.matches_state(state))
+                        .map(|(i, _)| i)
+                        .collect::<Vec<_>>();
+                    result.changed = self.history.apply(take, matches, Pick::Keep);
                 }
+            }
+            let tip = "Whole take • keep undecided frames. Skipped frames stay out.";
+            if ui.button("Keep remaining").on_hover_text(tip).clicked() {
+                let remaining = take.frames.iter().enumerate().filter(|(_, f)| f.pick == Pick::Default).map(|(i, _)| i).collect::<Vec<_>>();
+                result.changed = self.history.apply(take, remaining, Pick::Keep);
             }
         });
         self.thumbs.retain(|i, _| (start..end).contains(i));
@@ -206,7 +203,7 @@ impl Strip {
             ui.label(t::muted(if mode.quiet() {
                 "Only kept frames export. K / X also advance."
             } else {
-                "Skipping a frame preserves the turn. K / X also advance."
+                "Only kept frames export. Check turns separately."
             }));
         });
         if let Some(pick) = action {

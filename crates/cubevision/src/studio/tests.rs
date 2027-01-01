@@ -26,7 +26,7 @@ fn take() -> Take {
     frames[0].image = Some("images/000000.jpg".into());
     Take {
         version: 2,
-        plan: Plan { mode: Mode::Single, scramble: "".into(), expected: "R".into(), note: "".into(), pace: "".into() },
+        plan: Plan { mode: Mode::Single, scramble: "".into(), expected: "R".into(), note: "".into(), guided: None, pace: "".into() },
         marks: align::guided(&frames, "", "R"),
         frames,
         reader: "test".into(),
@@ -122,12 +122,17 @@ fn review_and_export_require_consistent_data() {
     assert!(t.export(&dir).is_err());
     fs::create_dir(dir.join("images")).unwrap();
     fs::write(dir.join("images/000000.jpg"), b"jpeg").unwrap();
+    assert!(t.export(&dir).is_err());
+    t.frames[0].pick = Pick::Keep;
+    t.frames[5].pick = Pick::Keep;
+    t.frames[5].image = Some("images/000005.jpg".into());
+    fs::write(dir.join("images/000005.jpg"), b"jpeg").unwrap();
     let out = t.export(&dir).unwrap();
     let lines: Vec<Value> = fs::read_to_string(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert_eq!(lines.len(), t.frames.len() + 1);
+    assert_eq!(lines.len(), 3);
     assert_eq!(lines[1]["state"], state_text(&Cube::solved().colors()));
-    assert_eq!(lines[6]["move_index"], 0);
-    assert!(lines[6]["state"].is_null());
+    assert_eq!(lines[2]["move_index"], 0);
+    assert!(lines[2]["state"].is_null());
     t.frames[0].image = Some("../bad.jpg".into());
     assert!(t.validate().is_err());
     t.frames[0].image = None;
@@ -254,6 +259,7 @@ fn skipping_a_crop_preserves_move_timing_and_confirmation_checks() {
     fs::create_dir(dir.join("images")).unwrap();
     fs::write(dir.join("images/000000.jpg"), b"crop").unwrap();
     t.frames[5].image = Some("images/000005.jpg".into());
+    t.frames[0].pick = Pick::Keep;
     t.frames[5].pick = Pick::Skip;
     assert!(t.export(&dir).is_err());
     t.marks[0].status = Status::Confirmed;
@@ -303,6 +309,10 @@ fn move_groups_cover_intro_transition_and_last_hold() {
     t.frames[0].image = None;
     t.frames[0].pick = Pick::Keep;
     let dir = temp_dir();
+    assert!(t.export(&dir).is_err());
+    t.frames[0].image = Some("images/000000.jpg".into());
+    fs::create_dir(dir.join("images")).unwrap();
+    fs::write(dir.join("images/000000.jpg"), b"crop").unwrap();
     let data = fs::read_to_string(t.export(&dir).unwrap()).unwrap();
     assert_eq!(data.lines().count(), 2);
     let frame: Value = serde_json::from_str(data.lines().last().unwrap()).unwrap();
@@ -332,5 +342,161 @@ fn keyboard_review_saves_and_advances_even_on_equal_timestamps() {
     assert_eq!(saved.frames[0].pick, Pick::Keep);
     assert_eq!(saved.frames[1].pick, Pick::Skip);
     assert_eq!(saved.frames[2].pick, Pick::Keep);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guided_totals_and_setups() {
+    use course::*;
+    assert_eq!(COUNTS.iter().map(|x| x.1).sum::<usize>(), STEPS);
+    let mut totals = std::collections::BTreeMap::new();
+    let mut unique = std::collections::BTreeSet::new();
+    for pass in 0..PLACES {
+        let p = Pass { place: format!("place {pass}"), cube: "cube".into(), seed: pass as u64 * 100, ..Default::default() };
+        for i in 0..STEPS {
+            let (plan, _) = p.prepare(pass, i);
+            plan.validate().unwrap();
+            let info = plan.guided.as_ref().unwrap();
+            assert_eq!(info.pass, pass + 1);
+            assert_eq!(info.step, i + 1);
+            *totals.entry(format!("{:?}", plan.mode)).or_insert(0) += 1;
+            if plan.mode == Mode::Static {
+                assert_eq!(plan.scramble.split_whitespace().count(), 5);
+                assert!(unique.insert(plan.scramble.clone()));
+            }
+            if plan.mode == Mode::Single {
+                assert_eq!(plan.expected.split_whitespace().collect::<std::collections::BTreeSet<_>>().len(), 18);
+            }
+            if !plan.expected.is_empty() {
+                assert_eq!(Cube::solved().apply(&plan.scramble).apply(&plan.expected), Cube::solved());
+            }
+        }
+    }
+    for k in ["Static", "F2l", "Oll", "Pll", "Free", "Errors"] {
+        assert_eq!(totals[k], 30);
+    }
+    assert_eq!(totals["Burst"], 60);
+    assert_eq!(totals["Single"], 12);
+    assert_eq!(totals["Tempo"], 24);
+    assert_eq!(totals["Negative"], 18);
+    assert_eq!(totals["Calibration"], 6);
+}
+
+#[test]
+fn course_resumes_and_recovers_missing_takes() {
+    use course::*;
+    let dir = temp_dir();
+    let mut c = Course { current: 4, ..Default::default() };
+    let p = &mut c.passes[4];
+    p.saved.resize(STEPS, None);
+    p.saved[0] = Some("take-1".into());
+    p.saved[1] = Some("take-2".into());
+    fs::create_dir(dir.join("take-1")).unwrap();
+    still().save(&dir.join("take-1")).unwrap();
+    c.preferred.insert("OLL 26".into(), 2);
+    c.save(&dir).unwrap();
+    let c = Course::load(&dir).unwrap();
+    let p = &c.passes[c.current];
+    assert_eq!(p.count(), 1);
+    assert_eq!(p.next(STEPS), Some(1));
+    assert_eq!(c.preferred["OLL 26"], 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn all_variants_solve_the_same_case_and_no_dots() {
+    use cube_core::{cross, solved_slots};
+    for (mode, n) in [(Mode::Oll, 49), (Mode::Pll, 21), (Mode::F2l, 41)] {
+        let list = course::cases(mode);
+        assert_eq!(list.len(), n);
+        for case in list {
+            let initial = Cube::solved().apply(&invert_alg(&case.variants[0]));
+            assert_eq!(case.variants.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
+            for s in &case.variants {
+                crate::colours::scramble(s).unwrap();
+                let setup = Cube::solved().apply(&invert_alg(s));
+                let check = |c: &Cube| {
+                    assert!(cross(c, true) && solved_slots(c, true) == 4, "{} {s} F2L", case.name);
+                    if mode != Mode::F2l {
+                        assert!((0..9).all(|i| c.color(0, i / 3, i % 3) == c.color(0, 1, 1)), "{} {s} OLL", case.name);
+                    }
+                    if mode == Mode::Pll {
+                        assert_eq!(canonical(c), Cube::solved().colors(), "{} {s} PLL", case.name);
+                    }
+                };
+                if mode == Mode::Oll {
+                    let edges = [1, 3, 5, 7].into_iter().filter(|i| setup.color(0, i / 3, i % 3) == setup.color(0, 1, 1)).count();
+                    assert!(edges > 0, "{} {s} dot", case.name);
+                }
+                check(&initial.apply(s));
+                check(&setup.apply(&case.variants[0]));
+                assert_eq!(setup.apply(s), Cube::solved());
+            }
+        }
+    }
+}
+
+#[test]
+fn final_folder_is_curated_and_reexport_replaces_old_images() {
+    let root = temp_dir();
+    let dir = root.join("cubevision-studio/take-143");
+    fs::create_dir_all(dir.join("images")).unwrap();
+    let mut t = still();
+    for i in [0, 1, 2] {
+        fs::write(dir.join(t.frames[i].image.as_ref().unwrap()), [i as u8]).unwrap();
+    }
+    t.frames[0].pick = Pick::Keep;
+    t.frames[1].pick = Pick::Skip;
+    let labels = t.export(&dir).unwrap();
+    let clean = root.join("cubevision-studio/final/take-143");
+    assert_eq!(labels, clean.join("reviewed.jsonl"));
+    assert_eq!(fs::read_dir(clean.join("images")).unwrap().count(), 1);
+    assert_eq!(fs::read(clean.join("images/000000.jpg")).unwrap(), [0]);
+    assert!(!clean.join("session.json").exists());
+    t.frames[0].pick = Pick::Skip;
+    t.frames[3].pick = Pick::Keep;
+    assert!(t.export(&dir).is_err());
+    assert!(clean.join("images/000000.jpg").exists());
+    t.frames[3].pick = Pick::Default;
+    t.frames[2].pick = Pick::Keep;
+    t.export(&dir).unwrap();
+    assert_eq!(fs::read_dir(clean.join("images")).unwrap().count(), 1);
+    assert!(!clean.join("images/000000.jpg").exists());
+    assert!(clean.join("images/000002.jpg").exists());
+    assert!(dir.join("images/000000.jpg").exists());
+    let json = fs::read_to_string(labels).unwrap();
+    assert!(!json.contains("000000.jpg") && !json.contains("000001.jpg"));
+    assert!(dataset::withdraw(&dir).unwrap().is_some());
+    assert!(!clean.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn keeping_a_group_does_not_opt_in_other_turns() {
+    let mut t = take();
+    t.plan.expected = "R U".into();
+    t.frames = frames("R U");
+    t.marks = align::guided(&t.frames, "", "R U");
+    for m in &mut t.marks {
+        m.status = Status::Confirmed;
+    }
+    let dir = temp_dir();
+    fs::create_dir(dir.join("images")).unwrap();
+    for (i, f) in t.frames.iter_mut().enumerate() {
+        let path = format!("images/{i:06}.jpg");
+        fs::write(dir.join(&path), [i as u8]).unwrap();
+        f.image = Some(path);
+    }
+    assert!(t.export(&dir).is_err());
+    let group = t.frame_group(t.frames.len() - 1).1;
+    picks::History::default().apply(&mut t, group.clone(), Pick::Keep);
+    let path = t.export(&dir).unwrap();
+    assert_eq!(fs::read_dir(path.parent().unwrap().join("images")).unwrap().count(), group.len());
+    let rows = fs::read_to_string(path).unwrap();
+    assert_eq!(rows.lines().count(), group.len() + 1);
+    for line in rows.lines().skip(1) {
+        let f: Value = serde_json::from_str(line).unwrap();
+        assert!(group.contains(&(f["frame_index"].as_u64().unwrap() as usize)));
+    }
     fs::remove_dir_all(dir).unwrap();
 }

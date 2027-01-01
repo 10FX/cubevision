@@ -4,13 +4,13 @@ use super::{Mode, Pick, Sample, Take};
 use std::ops::Range;
 
 impl Sample {
-    pub(super) fn selectable(&self, mode: Mode) -> bool {
-        self.image.is_some() || mode == Mode::Negative
+    pub(super) fn selectable(&self, _mode: Mode) -> bool {
+        self.image.is_some()
     }
 
     pub(super) fn included(&self, mode: Mode) -> bool {
         match self.pick {
-            Pick::Default => !mode.quiet(), // retain gap metadata in temporal exports
+            Pick::Default => false,
             Pick::Keep => self.selectable(mode),
             Pick::Skip => false,
         }

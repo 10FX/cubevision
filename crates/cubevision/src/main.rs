@@ -424,7 +424,7 @@ fn run() -> Result<bool> {
                 println!("{}", cubevision::studio::audit_label(&log)?);
             } else if let (Some(path), Some(dir)) = (video, out) {
                 point_at_runtime(shared.device);
-                let plan = cubevision::studio::Plan { mode, scramble, expected, note: String::new(), pace: String::new() };
+                let plan = cubevision::studio::Plan { mode, scramble, expected, note: String::new(), guided: None, pace: String::new() };
                 println!("{}", cubevision::studio::import(plan, path, models_dir(&shared.models)?, shared.device, dir)?);
             } else {
                 app::run(Start {

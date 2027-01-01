@@ -7,4 +7,19 @@ ort/
 *.mov
 *.MOV
 cubevision-labels/
-/cubevision-studio/
+cubevision-studio/
+# Keep local captures, guided locations, and curated training data out of Git.
+**/take-*/images/
+**/take-*/.previous-*/
+**/take-*/.building-*/
+**/final/take-*/
+session.json
+session.json.tmp
+course.json
+course.json.tmp
+reviewed.jsonl
+*.mkv
+*.avi
+*.pt
+*.pth
+**/images/[0-9][0-9][0-9][0-9][0-9][0-9].jpg

@@ -239,7 +239,9 @@ impl Capture {
             }
             drop(p);
             samples.push(f);
-            if complete.is_some_and(|t| ms > t + 650) {
+            if complete.is_some_and(|t| ms > t + 650)
+                || (camera.is_some() && self.plan.guided.is_some() && self.plan.mode == Mode::Static && ms >= 10_000)
+            {
                 break;
             }
         }
