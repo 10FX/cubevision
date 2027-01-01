@@ -3,12 +3,17 @@
 Rubik's Cube vision, native on the PC. cubevision finds a cube in a webcam feed or a video, reads the
 colours of its stickers, and works out the moves that were made, to replay them on a 3D cube.
 
+![cubevision's video mode: a solve plays on the left, the 3D cube repeats every move found, in step with it](docs/demo.gif)
+
+*The video mode, given a video and its scramble: all 66 quarter turns are found. The video is a Blender render of a
+cube with no hands around it, which is easier than a filmed one: see the [results](#results) on both.*
+
 It runs the same algorithms as the vision part of the web app [ChronoCube](https://chronocube.vercel.app),
 rewritten in Rust so that it runs faster on a PC, with the GPU you have (NVIDIA, AMD or Intel) or the
 CPU alone. It is a technical showcase: clone it, build it, and see what it does and how. For everyday
 use (timer, reconstructions, community), use ChronoCube.
 
-> **Status: early, and it runs.** One window holds the three modes: live writes the moves you make in
+> **Status: early.** It works on rendered videos and not yet reliably on real ones ([results](#results)). One window holds the three modes: live writes the moves you make in
 > front of the camera on a 3D cube, video finds the moves of a filmed solve and plays them back, label
 > makes labelled images of a real cube. Underneath, five crates rewrite ChronoCube's vision in Rust and
 > are checked against it. The [roadmap](#roadmap) says what comes in which order.
@@ -20,6 +25,7 @@ use (timer, reconstructions, community), use ChronoCube.
 
 ## Contents
 
+- [Results](#results)
 - [What it does](#what-it-does)
 - [How it works](#how-it-works)
 - [Running it](#running-it)
@@ -31,6 +37,37 @@ use (timer, reconstructions, community), use ChronoCube.
 - [Repository layout](#repository-layout)
 - [Roadmap](#roadmap)
 - [Licence](#licence)
+
+## Results
+
+Video mode, with the released models (detector v4, reader v7), which were trained on rendered images only:
+
+| Videos | Followed to the solved cube | Every move right |
+|---|---|---|
+| 39 rendered test solves | | 31 of 39 |
+| 5 real solves | **1 of 5** | not known: nobody wrote the moves down |
+
+The five real solves, one by one (cubevision 0.5.0, DirectML, December 2026). The videos are private and are not
+in this repository.
+
+| Solve | Length | Video | Cube found | Frames read | Result |
+|---|---|---|---|---|---|
+| 1 | 29.6 s | 2160×3840, 30 fps | 100 % | 31.5 % | lost at 16.0 s |
+| 2 | 22.7 s | 1920×1080, 15 fps | 99.1 % | 44.4 % | lost at 17.4 s |
+| 3 | 19.8 s | 1280×720, 15 fps | 100 % | 40.7 % | lost at 13.8 s |
+| 4 | 30.2 s | 1920×1080, 15 fps | 98.7 % | 52.1 % | lost at 23.8 s |
+| 5 | 22.7 s | 1280×720, 30 fps | 100 % | 54.9 % | solved, 84 moves |
+
+- **What fails is reading the colours, not finding the cube.** The detector has it in nearly every frame, but the
+  reader can use only a third to a half of them, and the search runs out of evidence partway through the solve.
+- **Three of the five starts had to be corrected.** With the scrambles as they were written down, none of the five
+  was followed. The first frames of the videos show that the cube did not start where the notes said: one turn made the wrong
+  way in solves 1 and 3, and the cube held another way in solves 3 and 5. The table uses the corrected starts.
+- **A larger reader did not help.** v8, also trained on renders only, solves the same one of the five. The next
+  step is a reader trained on real images (see the [roadmap](#roadmap)).
+
+Five videos from one person are too few for a success rate: they show that the gap between renders and real footage
+is still open, not how wide it is.
 
 ## What it does
 
@@ -251,13 +288,13 @@ over background photos from [COCO](https://cocodataset.org). No real footage of 
 photos are not redistributed here; the training code (to come in `training/`) will download them for
 whoever wants to retrain.
 
-On 39 synthetic test solves, v7 reconstructs 31 exactly. ChronoCube uses a variant fine-tuned on real
-footage, which is not published, so cubevision does not yet promise to reconstruct real videos reliably.
+On 39 synthetic test solves, v7 reconstructs 31 exactly; on 5 real ones it follows 1 to the end (see the
+[results](#results)). ChronoCube uses a variant fine-tuned on real footage, which is not published.
 
 **Download:** `cubevision-models-v7.zip` in the
 [releases](https://github.com/10FX/cubevision/releases) (Apache-2.0). Unzip it and name its folder in
 `CUBE_MODELS`. It holds the detector and the reader in fp16 (GPU) and fp32 (CPU), and their metadata
-with validation figures and SHA-256 sums. A `cubevision fetch-models` command will do this for the apps.
+with validation figures and SHA-256 sums. `cubevision fetch-models` downloads and checks them for you.
 
 ## Measured so far
 
@@ -552,7 +589,7 @@ known, and telling it from these records is the next step.
    see [training/README.md](training/README.md).
 7. A larger reader for the PC, trained on renders only: v8 (`training/configs/v8.yaml`, MobileNetV4-conv-large at
    256 px) is trained and reads 87.9 % of the quarter turns of 26 synthetic solves exactly, where v7 reads 83.5 %;
-   not released yet, nor tried on real footage.
+   on 5 real solves it does no better than v7 ([results](#results)). Not released yet.
 8. Real images labelled by `cubevision label`, and a reader trained on them.
 
 ## Licence
