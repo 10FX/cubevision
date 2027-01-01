@@ -27,6 +27,8 @@ pub(super) fn withdraw(dir: &Path) -> Result<Option<PathBuf>> {
     let mut lines = BufReader::new(fs::File::open(target.join("reviewed.jsonl"))?).lines();
     let header: Value = serde_json::from_str(&lines.next().context("Missing dataset header")??)?;
     ensure!(header["schema"] == "cubevision.temporal.v1" && header["selection"] == "explicit", "Unrecognized final directory");
+    // Windows cannot rename the directory while its manifest is still open.
+    drop(lines);
     let backup = unique(dir, "previous");
     fs::rename(&target, &backup).context("Close the old export so it can be withdrawn")?;
     Ok(Some(backup))
