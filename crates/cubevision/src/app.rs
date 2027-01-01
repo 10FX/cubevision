@@ -28,6 +28,7 @@ use crate::{fetch, needs, theme};
 pub enum First {
     Live(LiveOptions),
     Label(LabelOptions),
+    Studio(Option<PathBuf>),
     Replay(Box<Shown>),
     /// A video read in the window, then its replay
     Read(Request, Option<Device>),
@@ -347,30 +348,39 @@ impl Home {
 
         theme::card(ui, Some(theme::LABEL), |ui| {
             ui.set_width(ui.available_width());
-            ui.label(theme::title("Label"));
-            ui.add(egui::Label::new(theme::muted("Make labelled images of your own cube, to train the reader: you follow the moves asked for, the square around the cube is saved with what it shows.")).wrap());
-            ui.add(theme::field(&mut self.settings.note, "Where is it filmed? The room, the light, the cube"));
-            if theme::primary(ui, ready && camera, "Start labelling", theme::LABEL).clicked() && self.use_engine(ctx) {
-                self.problem = None;
-                self.save();
-                let stamp = now();
-                let note = self.settings.note.trim();
-                let options = LabelOptions {
-                    source: Source::Camera(self.camera()),
-                    models: self.models.clone(),
-                    device: self.engine.device(),
-                    out: PathBuf::from("cubevision-labels").join(format!("session-{stamp}")),
-                    seed: stamp,
-                    length: 20,
-                    note: if note.is_empty() { "not told".to_owned() } else { note.to_owned() },
-                    auto: None,
-                    snapshot: Snapshot::default(),
-                };
-                match label_window::screen(options, ctx) {
-                    Ok(screen) => next = Some(Box::new(screen)),
-                    Err(e) => self.problem = Some(format!("{e:#}")),
+            ui.horizontal(|ui| {
+                ui.label(theme::title("Dataset Studio"));
+                if theme::primary(ui, true, "Open Studio", theme::LABEL).clicked() && self.use_engine(ctx) {
+                    self.save();
+                    next = Some(Box::new(crate::studio::Studio::new(self.models.clone(), self.engine.device(), self.camera(), None)));
                 }
-            }
+            });
+            ui.label(theme::muted("Record drills, import a solve, check the suggested turns and export reviewed labels."));
+            ui.collapsing("Classic Label", |ui| {
+                ui.add(egui::Label::new(theme::muted("Make labelled images of your own cube, to train the reader: you follow the moves asked for, the square around the cube is saved with what it shows.")).wrap());
+                ui.add(theme::field(&mut self.settings.note, "Where is it filmed? The room, the light, the cube"));
+                if theme::primary(ui, ready && camera, "Start labelling", theme::LABEL).clicked() && self.use_engine(ctx) {
+                    self.problem = None;
+                    self.save();
+                    let stamp = now();
+                    let note = self.settings.note.trim();
+                    let options = LabelOptions {
+                        source: Source::Camera(self.camera()),
+                        models: self.models.clone(),
+                        device: self.engine.device(),
+                        out: PathBuf::from("cubevision-labels").join(format!("session-{stamp}")),
+                        seed: stamp,
+                        length: 20,
+                        note: if note.is_empty() { "not told".to_owned() } else { note.to_owned() },
+                        auto: None,
+                        snapshot: Snapshot::default(),
+                    };
+                    match label_window::screen(options, ctx) {
+                        Ok(screen) => next = Some(Box::new(screen)),
+                        Err(e) => self.problem = Some(format!("{e:#}")),
+                    }
+                }
+            });
         });
 
         theme::card(ui, None, |ui| {
@@ -688,6 +698,10 @@ pub fn run(start: Start) -> Result<()> {
             Some(First::Replay(shown)) => Some(Box::new(ReplayScreen::new(*shown, ctx))),
             Some(First::Read(request, device)) => {
                 Some(Box::new(ReadingScreen::new(request, home.models.clone(), device, start.screen.clone(), ctx)))
+            }
+            Some(First::Studio(dir)) => {
+                settings::point_at(home.engine, &home.beside);
+                Some(Box::new(crate::studio::Studio::new(home.models.clone(), home.engine.device(), home.camera(), dir)))
             }
             Some(First::Label(options)) => match label_window::screen(options, ctx) {
                 Ok(screen) => Some(Box::new(screen)),

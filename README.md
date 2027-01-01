@@ -188,7 +188,7 @@ On Windows the release's zip holds everything. `cubevision.exe` opens the window
 - What a mode lacks is said on that screen with the way to get it: ffmpeg for the video mode (a button
   installs it with winget), the models when the folder is empty (a button downloads them).
 
-The same modes are commands (`cubevision live`, `video`, `label`), which need no script either. The zip
+The same modes are commands (`cubevision live`, `video`, `studio`, `label`), which need no script either. The zip
 also holds a `README.txt` and `test.bat`, which tries every engine and the camera and writes what each
 gives, or its error, to `results.txt` (`cubevision check --device … [--with-camera]` from the sources).
 
@@ -556,6 +556,12 @@ The apps are a Rust workspace, one crate per job, each knowing nothing of the on
 
 All seven exist.
 
+### Dataset Studio
+
+Open **Dataset Studio** from Home or run `cubevision studio` to collect webcam crops, align a known
+algorithm, or reconstruct a filmed solve from its scramble. Review the timeline next to the 3D cube,
+correct uncertain moves and export temporal labels. See the [capture and review guide](docs/dataset-studio.md).
+
 ### Labelling real images
 
 The released readers are trained on rendered images only, and real footage is where they read worst. `cubevision
@@ -563,8 +569,8 @@ label` (Label on the window's first screen) makes labelled images of a real cube
 program asks for one move at a time, the user makes it and presses Space, so the cube's state is known at every
 frame.
 
-- A sequence is 20 random moves, then the 20 that undo them. A cube solved at the end tells that every move was
-  made as asked; otherwise X sets the sequence aside. Backspace takes the last move back.
+- A sequence is 20 random moves, then the 20 that undo them. A solved cube checks the final state only.
+  Compensating mistakes can cancel. X sets the sequence aside. Backspace takes the last move back.
 - After each press the cube is only shown for 1.5 s (tilted, closer, another corner): those frames have the
   state for sure. Then the next move is asked for: its frames show the state before, the layer turning, or the
   state after.

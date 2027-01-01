@@ -15,6 +15,7 @@ pub mod replay;
 pub mod replay_window;
 pub mod settings;
 pub mod solve;
+pub mod studio;
 pub mod theme;
 pub mod tools;
 pub mod window;

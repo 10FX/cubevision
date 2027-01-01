@@ -780,10 +780,12 @@ dependencies = [
  "cube-infer",
  "cube-view",
  "eframe",
+ "image",
  "jpeg-encoder",
  "png",
  "rayon",
  "rfd",
+ "serde",
  "serde_json",
  "sha2",
  "ureq",
@@ -1568,6 +1570,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

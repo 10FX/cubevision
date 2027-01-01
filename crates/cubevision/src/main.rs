@@ -50,6 +50,28 @@ enum Command {
     Video(VideoArgs),
     /// Asks for moves from a solved cube and saves the camera's crops of it, labelled with the cube's state
     Label(LabelArgs),
+    /// Dataset Studio: interactive capture, or headless video pre-labelling / classic log audit
+    Studio {
+        /// Reopen an existing Studio session directory
+        #[arg(long, conflicts_with_all=["video","audit"])]
+        session: Option<PathBuf>,
+        /// Read a classic Label log.jsonl and print its candidate windows
+        #[arg(long, conflicts_with = "video")]
+        audit: Option<PathBuf>,
+        /// Pre-label this recording without a window
+        #[arg(long, requires = "out")]
+        video: Option<PathBuf>,
+        #[arg(long, requires = "video")]
+        out: Option<PathBuf>,
+        #[arg(long, default_value = "import")]
+        mode: cubevision::studio::Mode,
+        #[arg(long, default_value = "")]
+        scramble: String,
+        #[arg(long, default_value = "")]
+        expected: String,
+        #[command(flatten)]
+        shared: Shared,
+    },
     /// Tells, without a window, whether the models run on a device and how fast, and what the camera gives
     Check(CheckArgs),
     /// Downloads the released models into the models' folder, and checks them
@@ -397,6 +419,23 @@ fn run() -> Result<bool> {
         Some(Command::Video(args)) => video(&args),
         Some(Command::Live(args)) => live(&args),
         Some(Command::Label(args)) => label(&args),
+        Some(Command::Studio { session, audit, video, out, mode, scramble, expected, shared }) => {
+            if let Some(log) = audit {
+                println!("{}", cubevision::studio::audit_label(&log)?);
+            } else if let (Some(path), Some(dir)) = (video, out) {
+                point_at_runtime(shared.device);
+                let plan = cubevision::studio::Plan { mode, scramble, expected, note: String::new(), pace: String::new() };
+                println!("{}", cubevision::studio::import(plan, path, models_dir(&shared.models)?, shared.device, dir)?);
+            } else {
+                app::run(Start {
+                    models: models_dir(&shared.models)?,
+                    first: Some(First::Studio(session)),
+                    snapshot: Snapshot::new(shared.screenshot, shared.after),
+                    screen: Snapshot::default(),
+                })?;
+            }
+            Ok(true)
+        }
         Some(Command::FetchModels(args)) => {
             cubevision::fetch::fetch(&models_dir(&args.models)?, &args.url)?;
             Ok(true)
