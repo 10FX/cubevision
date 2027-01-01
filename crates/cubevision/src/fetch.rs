@@ -7,8 +7,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-/// The models' zip of the latest release
-pub const URL: &str = "https://github.com/10FX/cubevision/releases/latest/download/cubevision-models-v7.zip";
+/// Pin beta builds to their own reader. GitHub's latest release still ships v7.
+pub const URL: &str =
+    concat!("https://github.com/10FX/cubevision/releases/download/v", env!("CARGO_PKG_VERSION"), "/cubevision-models-v8.zip");
 
 /// Largest zip and largest file taken: several times the released ones, far under a zip bomb
 const MOST: u64 = 400 << 20;

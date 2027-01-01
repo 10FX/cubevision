@@ -507,7 +507,7 @@ impl Home {
                 ui.add(egui::Label::new(egui::RichText::new(failed).color(theme::ERROR)).wrap());
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Download the models").on_hover_text("About 70 MB, from cubevision's releases on GitHub").clicked() {
+                if ui.button("Download the models").on_hover_text("About 200 MB, from cubevision's releases on GitHub").clicked() {
                     self.download_failed = None;
                     *self.downloaded.lock().unwrap() = (0, None);
                     let (dir, told) = (self.models.clone(), self.downloaded.clone());

@@ -13,15 +13,11 @@ rewritten in Rust so that it runs faster on a PC, with the GPU you have (NVIDIA,
 CPU alone. It is a technical showcase: clone it, build it, and see what it does and how. For everyday
 use (timer, reconstructions, community), use ChronoCube.
 
-> **Status: early.** It works on rendered videos and not yet reliably on real ones ([results](#results)). One window holds the three modes: live writes the moves you make in
-> front of the camera on a 3D cube, video finds the moves of a filmed solve and plays them back, label
-> makes labelled images of a real cube. Underneath, five crates rewrite ChronoCube's vision in Rust and
-> are checked against it. The [roadmap](#roadmap) says what comes in which order.
->
-> **Try it on Windows in two minutes:** download `cubevision-windows-x64.zip` from the
-> [latest release](https://github.com/10FX/cubevision/releases/latest), unzip it and double-click
-> `cubevision.exe`. Choose Live, hold a solved cube in front of the camera, white on top, green facing
-> it, and turn it. Nothing to install for the camera modes; the live mode saves no image.
+> **Dataset Studio beta for Windows x64**
+> Download [cubevision-windows-x64.zip](https://github.com/10FX/cubevision/releases/download/v0.6.0-beta.1/cubevision-windows-x64.zip),
+> extract it to a new folder and run `cubevision.exe`. Select **Open Studio** and try **Single turns**.
+> The zip includes the v8 reader. See the [capture guide](docs/dataset-studio.md).
+> Real recordings need review. The [stable release](https://github.com/10FX/cubevision/releases/latest) still uses v7.
 
 ## Contents
 
@@ -178,7 +174,7 @@ back to the CPU.
 
 On Windows the release's zip holds everything. `cubevision.exe` opens the window on its first screen:
 
-- **Live**, **Video** and **Label** start from there. A video is dropped on the window or chosen, its
+- **Live**, **Video**, **Dataset Studio** and the classic **Label** mode start from there. A video is dropped on the window or chosen, its
   scramble typed in.
 - The camera and where the models run are chosen in two lists and remembered (`settings.json` in
   `%APPDATA%\cubevision`). The zip carries one ONNX Runtime per engine (DirectML for any graphics card,
@@ -281,7 +277,8 @@ The first OpenVINO start compiles the models for the GPU (a minute); it is kept 
 | Model | Network | Input | Trained on |
 |---|---|---|---|
 | Detector v4 | SSDLite320, MobileNetV3 | whole frame, 320×320 | torchvision's COCO weights, then Blender renders |
-| Reader v7 | MobileNetV4 conv medium | crop of the cube, 224×224 | timm's ImageNet backbone, then 646,053 Blender renders |
+| Reader v8 (beta) | MobileNetV4 conv large | crop of the cube, 256×256 | ImageNet backbone, then Blender renders |
+| Reader v7 (stable) | MobileNetV4 conv medium | crop of the cube, 224×224 | timm's ImageNet backbone, then 646,053 Blender renders |
 
 The renders are synthetic cubes in random states, with 3D hands, lighting and blur, drawn by Blender
 over background photos from [COCO](https://cocodataset.org). No real footage of anyone is used. COCO
@@ -291,7 +288,7 @@ whoever wants to retrain.
 On 39 synthetic test solves, v7 reconstructs 31 exactly; on 5 real ones it follows 1 to the end (see the
 [results](#results)). ChronoCube uses a variant fine-tuned on real footage, which is not published.
 
-**Download:** `cubevision-models-v7.zip` in the
+**Beta download** — `cubevision-models-v8.zip` in the
 [releases](https://github.com/10FX/cubevision/releases) (Apache-2.0). Unzip it and name its folder in
 `CUBE_MODELS`. It holds the detector and the reader in fp16 (GPU) and fp32 (CPU), and their metadata
 with validation figures and SHA-256 sums. `cubevision fetch-models` downloads and checks them for you.
@@ -595,7 +592,7 @@ known, and telling it from these records is the next step.
    see [training/README.md](training/README.md).
 7. A larger reader for the PC, trained on renders only: v8 (`training/configs/v8.yaml`, MobileNetV4-conv-large at
    256 px) is trained and reads 87.9 % of the quarter turns of 26 synthetic solves exactly, where v7 reads 83.5 %;
-   on 5 real solves it does no better than v7 ([results](#results)). Not released yet.
+   on 5 real solves it does no better than v7 ([results](#results)). Available in the Dataset Studio beta.
 8. Real images labelled by `cubevision label`, and a reader trained on them.
 
 ## Licence
