@@ -27,7 +27,29 @@ Prefer short clips. Inference and JPEG writes can cause frame drops on a slow ma
 throughput after capture. If necessary record separately and import the file. The video reader uses
 the existing decoder's time base. Times are estimates, especially for variable frame rates.
 
-## Review
+## Choose the frames to export
+
+Click a thumbnail to inspect it. Click its label to keep or skip it. Right-click a crop to skip it.
+Use the left and right arrows to step, **K** to keep and advance, **X** to skip and advance.
+Changes autosave. **Undo** reverses recent frame decisions within the current review.
+
+- **Calibration**, **Still cube** and **No turn** start with undecided frames. Keep one or more
+  to export just that subset. Groups cover one second using recorded timestamps.
+- In the other modes, frames start included. Groups run from one turn start to the next, with
+  the initial hold in the first group. Excluding a crop preserves the movement and its timing.
+  The original observations still support realignment. Turn confirmations are still required.
+- **Keep group** and **Skip group** replace all choices in that group, including other pages.
+  **Keep remaining** accepts undecided frames across the whole take and respects skips.
+- For a fixed cube, **Best 4/s** proposes at most one matching crop per 250 ms across the take.
+  It favours agreement, then image detail, and leaves windows with a kept frame alone.
+  **Keep matches** keeps every undecided matching crop. Both require at least 80% agreement
+  on visible stickers and a turn probability no higher than 50%. Neither guarantees a correct label.
+  Include some verified difficult frames the model misses to avoid selecting only easy examples.
+
+Beta 1 sessions open in beta 2. A previously confirmed no-turn take starts with all usable frames kept.
+Saving edits upgrades the session to version 2. Keep a copy to reopen it in beta 1.
+
+## Review turns
 
 - **Blue** means a proposal. Guided alignment compares visible stickers against successive states and
   seeks a monotone path through the clip. It requires at least five visible non-centre stickers, three
@@ -40,7 +62,7 @@ the existing decoder's time base. Times are estimates, especially for variable f
   downstream approvals. **Realign edited sequence** estimates times again, removes ignored entries and
   clears confirmations. It cannot infer an arbitrary omitted turn from a prompt.
 - **Accept candidates** approves blue proposals together. Check them first. Confirm the remaining turns
-  individually. Fixed-state takes require a separate confirmation. Export rejects ignored entries,
+  individually. Export rejects ignored entries,
   overlapping, reversed or empty windows, and missing referenced files. Re-export after later edits.
 - The difference list compares the corrected text with the instruction using minimum token edits.
   Repeated moves can have several equivalent alignments. The list describes edits, not their cause.
@@ -55,7 +77,9 @@ No full webcam video is saved. Cancellation may leave partial crops. Keep record
 
 **Export reviewed labels** writes a snapshot to `reviewed.jsonl` with schema `cubevision.temporal.v1`.
 The first line records the plan, reader, warnings, reviewed moves, prompt edits and final solved flag.
-Each remaining line represents a frame. Indices start at zero. Time is in milliseconds relative to
+Only included frames are written. The header records both total and included frame counts.
+Each frame keeps its original zero-based `frame_index` and timestamp. Exclusion never deletes JPEGs.
+Read the JSONL file to select training images. The images directory contains all crops. Time is in milliseconds relative to
 the first processed frame. A move occupies [start_ms, end_ms). During a move the stable state is null
 and before/after record both expected states. For a stable crop, state is computed from the setup and
 reviewed moves. Negative examples have no target state. Detector boxes, pose, face predictions, motion

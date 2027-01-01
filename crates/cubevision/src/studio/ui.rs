@@ -1,4 +1,5 @@
 //! Dataset Studio runs inference on a worker; the UI only consumes the latest preview.
+mod strip;
 use super::capture::{Capture, Controls};
 use super::*;
 use crate::{
@@ -66,6 +67,7 @@ pub struct Studio {
     take: Option<Take>,
     texture: Option<egui::TextureHandle>,
     frame_index: Option<usize>,
+    strip: strip::Strip,
     cube: CubeView,
     selected: usize,
     edit: String,
@@ -96,6 +98,7 @@ impl Studio {
             take: None,
             texture: None,
             frame_index: None,
+            strip: strip::Strip::default(),
             cube: CubeView::new(Cube::solved()),
             selected: 0,
             edit: String::new(),
@@ -209,6 +212,7 @@ impl Studio {
         self.cube.yaw = 0.;
         self.cube.pitch = 0.;
         self.frame_index = None;
+        self.strip = strip::Strip::default();
         self.cursor = 0;
         self.playing = None;
         self.dirty = false;
@@ -223,6 +227,7 @@ impl Studio {
             self.selected = i;
             self.edit = m.token.clone();
             self.cursor = m.end_ms;
+            self.strip.exact = None;
         }
     }
     fn save(&mut self) -> bool {
@@ -463,7 +468,11 @@ impl Studio {
             }
             ui.ctx().request_repaint();
         }
-        let ix = take.frames.partition_point(|f| f.ms <= self.cursor).saturating_sub(1);
+        let ix = self
+            .strip
+            .exact
+            .filter(|&i| take.frames[i].ms == self.cursor && self.playing.is_none())
+            .unwrap_or_else(|| take.frames.partition_point(|f| f.ms <= self.cursor).saturating_sub(1));
         let frame = &take.frames[ix];
         if self.frame_index != Some(ix) {
             self.frame_index = Some(ix);
@@ -495,7 +504,18 @@ impl Studio {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(side);
-                ui.label(t::faint("CAPTURE  /  CROP"));
+                ui.horizontal(|ui| {
+                    ui.label(t::faint("CAPTURE  /  CROP"));
+                    if frame.selectable(take.plan.mode) {
+                        if frame.included(take.plan.mode) {
+                            ui.colored_label(t::GOOD, "Kept");
+                        } else if frame.pick == Pick::Skip {
+                            ui.colored_label(t::ERROR, "Skipped");
+                        } else {
+                            ui.colored_label(t::MUTED, "Undecided");
+                        }
+                    }
+                });
                 if let Some(tex) = &self.texture {
                     ui.image(egui::load::SizedTexture::new(tex, egui::Vec2::splat(side)));
                 } else {
@@ -534,7 +554,6 @@ impl Studio {
                     if still {
                         let centres = (0..6).filter(|c| take.frames.iter().any(|f| f.faces.iter().any(|(face, _)| face == c))).count();
                         ui.label(format!("Centres seen in take  {centres}/6"));
-                        self.dirty |= ui.checkbox(&mut take.quiet_confirmed, "I verified this no-turn take").changed();
                     }
                 });
             });
@@ -555,10 +574,12 @@ impl Studio {
             }
             if ui.button("Prev").clicked() {
                 self.cursor = take.frames[ix.saturating_sub(1)].ms;
+                self.strip.exact = Some(ix.saturating_sub(1));
                 self.playing = None;
             }
             if ui.button("Next").clicked() {
                 self.cursor = take.frames[(ix + 1).min(count - 1)].ms;
+                self.strip.exact = Some((ix + 1).min(count - 1));
                 self.playing = None;
             }
             ui.spacing_mut().slider_width = (ui.available_width() - 100.).max(100.);
@@ -566,6 +587,23 @@ impl Studio {
                 self.playing = None;
             }
         });
+        let review = self.strip.show(ui, &self.dir, take, ix);
+        self.dirty |= review.changed;
+        if review.changed || review.seek.is_some() {
+            self.playing = None;
+            if let Some(i) = review.seek {
+                self.cursor = take.frames[i].ms;
+                self.strip.exact = Some(i);
+                if !take.marks.is_empty() {
+                    let new_mark = take.mark_at(self.cursor);
+                    if new_mark != self.selected {
+                        self.selected = new_mark;
+                        self.edit = take.marks[new_mark].token.clone();
+                    }
+                }
+            }
+            ui.ctx().request_repaint();
+        }
         let mut pick = None;
         if !still {
             ui.horizontal_wrapped(|ui| {

@@ -2,6 +2,7 @@
 //! transcript are independent. Never turn a failed prompt into ground truth.
 mod align;
 mod capture;
+mod picks;
 mod ui;
 use crate::label::state_text;
 use anyhow::{Context, Result, bail, ensure};
@@ -89,8 +90,18 @@ fn states<'a>(scramble: &str, moves: impl Iterator<Item = &'a str>) -> Vec<State
     s
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Pick {
+    #[default]
+    Default,
+    Keep,
+    Skip,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 struct Sample {
+    #[serde(default)]
+    pick: Pick,
     ms: u64,
     image: Option<String>,
     bbox: Option<[f64; 4]>,
@@ -133,11 +144,13 @@ struct Take {
     warnings: Vec<String>,
     frames: Vec<Sample>,
     marks: Vec<Mark>,
+    // Only read this flag when importing sessions made by the first beta.
+    #[serde(default, skip_serializing)]
     quiet_confirmed: bool,
 }
 impl Take {
     fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "Unknown studio format");
+        ensure!(self.version == 2, "Unknown studio format");
         self.plan.validate()?;
         ensure!(!self.frames.is_empty(), "No frames in this recording");
         ensure!(self.frames.windows(2).all(|p| p[0].ms <= p[1].ms), "Frame timestamps out of order");
@@ -168,23 +181,39 @@ impl Take {
         Ok(())
     }
     fn load(dir: &Path) -> Result<Self> {
-        let s: Self = serde_json::from_reader(BufReader::new(fs::File::open(dir.join("session.json"))?))?;
+        let mut s: Self = serde_json::from_reader(BufReader::new(fs::File::open(dir.join("session.json"))?))?;
+        if s.version == 1 {
+            if s.quiet_confirmed && s.plan.mode.quiet() {
+                for f in &mut s.frames {
+                    if f.image.is_some() || s.plan.mode == Mode::Negative {
+                        f.pick = Pick::Keep;
+                    }
+                }
+            }
+            s.version = 2;
+            s.quiet_confirmed = false;
+        }
         s.validate()?;
         Ok(s)
     }
     fn export(&self, dir: &Path) -> Result<PathBuf> {
         self.validate()?;
         let confirmed = self.marks.iter().filter(|m| m.status != Status::Ignored).collect::<Vec<_>>();
-        let accepted = if self.plan.mode.quiet() {
-            self.quiet_confirmed
-        } else {
-            !confirmed.is_empty() && confirmed.iter().all(|m| m.status == Status::Confirmed) && confirmed.len() == self.marks.len()
-        };
-        ensure!(accepted, "Confirm all segments first. Remove incorrect prompts or correct them. Ignored gaps block export.");
+        if !self.plan.mode.quiet() {
+            ensure!(
+                !confirmed.is_empty() && confirmed.iter().all(|m| m.status == Status::Confirmed) && confirmed.len() == self.marks.len(),
+                "Confirm all segments first. Remove incorrect prompts or correct them. Ignored gaps block export."
+            );
+        }
+        let included = self.frames.iter().filter(|f| f.included(self.plan.mode));
+        let kept = included.clone().count();
+        ensure!(
+            kept > 0 && (self.plan.mode == Mode::Negative || included.clone().any(|f| f.image.is_some())),
+            "Keep at least one usable frame before exporting."
+        );
         let s = states(&self.plan.scramble, confirmed.iter().map(|m| m.token.as_str()));
         ensure!(confirmed.iter().all(|m| m.end_ms > m.start_ms), "Give every turn a non-empty time window before export.");
-        ensure!(self.plan.mode == Mode::Negative || self.frames.iter().any(|f| f.image.is_some()), "No cube crops available");
-        for f in &self.frames {
+        for f in included {
             if let Some(path) = &f.image {
                 ensure!(dir.join(path).is_file(), "Missing crop {path}");
             }
@@ -199,9 +228,10 @@ impl Take {
             "reader":self.reader,"device":self.device,"resolution":self.resolution,"mirrored":self.mirrored,"warnings":self.warnings,
             "prompt_edits":align::differences(&self.plan.expected,&self.marks),
             "ends_solved":s.last()==Some(&Cube::solved().colors()),
+            "total_frames":self.frames.len(),"included_frames":kept,
             "review":"user","time_unit":"ms","moves":self.marks,"dropped":self.dropped})
         )?;
-        for f in &self.frames {
+        for (index, f) in self.frames.iter().enumerate().filter(|(_, f)| f.included(self.plan.mode)) {
             let i = confirmed.partition_point(|m| m.end_ms <= f.ms);
             let active = confirmed.get(i).filter(|m| m.start_ms <= f.ms);
             let state =
@@ -209,7 +239,7 @@ impl Take {
             writeln!(
                 out,
                 "{}",
-                json!({"type":"frame","ms":f.ms,"image":f.image,"state":state,"move_index":active.map(|_|i),
+                json!({"type":"frame","frame_index":index,"ms":f.ms,"image":f.image,"state":state,"move_index":active.map(|_|i),
                 "before":active.map(|_|state_text(&s[i])),"after":active.map(|_|state_text(&s[i+1])),
                 "observations":f})
             )?;

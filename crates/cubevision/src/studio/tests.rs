@@ -25,7 +25,7 @@ fn take() -> Take {
     let mut frames = frames("R");
     frames[0].image = Some("images/000000.jpg".into());
     Take {
-        version: 1,
+        version: 2,
         plan: Plan { mode: Mode::Single, scramble: "".into(), expected: "R".into(), note: "".into(), pace: "".into() },
         marks: align::guided(&frames, "", "R"),
         frames,
@@ -175,4 +175,162 @@ fn edits_distinguish_omissions_insertions_direction_and_amount() {
         assert_eq!(edits[0]["kind"], kind);
         assert!(align::differences("", &marks).is_empty());
     }
+}
+
+fn still() -> Take {
+    let mut t = take();
+    t.marks.clear();
+    t.plan.mode = Mode::Static;
+    t.plan.expected.clear();
+    t.frames = (0..60)
+        .map(|i| {
+            let mut f = t.frames[0].clone();
+            f.ms = i * 1000 / 30;
+            f.image = Some(format!("images/{i:06}.jpg"));
+            f.sharpness = Some(i as f32);
+            f
+        })
+        .collect();
+    t
+}
+
+#[test]
+fn keep_only_selected_stills_and_undo_across_groups() {
+    let mut t = still();
+    let dir = temp_dir();
+    fs::create_dir(dir.join("images")).unwrap();
+    assert!(t.export(&dir).is_err());
+    let mut h = picks::History::default();
+    let group = t.frame_group(29).1;
+    assert_eq!(group, 0..30);
+    assert_eq!(t.frame_group(30).1, 30..60);
+    assert!(h.apply(&mut t, group, Pick::Keep));
+    assert!(h.apply(&mut t, [4, 8], Pick::Skip));
+    assert!(h.undo(&mut t));
+    assert_eq!(t.frames[4].pick, Pick::Keep);
+    assert!(h.undo(&mut t));
+    assert!(!h.can_undo());
+    assert!(h.apply(&mut t, [4, 34], Pick::Keep));
+    assert!(h.apply(&mut t, [20], Pick::Skip));
+    t.save(&dir).unwrap();
+    let t = Take::load(&dir).unwrap();
+    assert_eq!(t.frames[20].pick, Pick::Skip);
+    assert!(t.export(&dir).is_err());
+    for i in [4, 34] {
+        fs::write(dir.join(t.frames[i].image.as_ref().unwrap()), b"crop").unwrap();
+    }
+    let out = t.export(&dir).unwrap();
+    let data: Vec<Value> = fs::read_to_string(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(data.len(), 3);
+    assert_eq!(data[0]["included_frames"], 2);
+    assert_eq!(data[1]["frame_index"], 4);
+    assert_eq!(data[2]["ms"], 1133);
+    assert_eq!(data[2]["image"], "images/000034.jpg");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sparse_sampling_respects_manual_picks_and_turns() {
+    let mut t = still();
+    let s = Cube::solved().colors();
+    t.frames[7].pick = Pick::Skip;
+    t.frames[10].pick = Pick::Keep;
+    for f in &mut t.frames[15..23] {
+        f.turning = Some(0.9);
+    }
+    t.frames[29].faces.clear();
+    let choices = t.best_stills(&s);
+    assert_eq!(choices, [6, 28, 37, 44, 52, 59]);
+    picks::History::default().apply(&mut t, choices, Pick::Keep);
+    assert!(t.best_stills(&s).is_empty());
+    assert_eq!(t.frames[7].pick, Pick::Skip);
+    assert!(take().best_stills(&s).is_empty());
+}
+
+#[test]
+fn skipping_a_crop_preserves_move_timing_and_confirmation_checks() {
+    let mut t = take();
+    let dir = temp_dir();
+    fs::create_dir(dir.join("images")).unwrap();
+    fs::write(dir.join("images/000000.jpg"), b"crop").unwrap();
+    t.frames[5].image = Some("images/000005.jpg".into());
+    t.frames[5].pick = Pick::Skip;
+    assert!(t.export(&dir).is_err());
+    t.marks[0].status = Status::Confirmed;
+    let data = fs::read_to_string(t.export(&dir).unwrap()).unwrap();
+    assert!(!data.contains("000005.jpg"));
+    let first: Value = serde_json::from_str(data.lines().next().unwrap()).unwrap();
+    assert_eq!(first["moves"][0]["end_ms"], 240);
+    t.frames[0].pick = Pick::Skip;
+    assert!(t.export(&dir).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn first_beta_imports_whole_take_decisions_without_rewriting_original() {
+    let dir = temp_dir();
+    let t = still();
+    let mut data = serde_json::to_value(t).unwrap();
+    data["version"] = json!(1);
+    for f in data["frames"].as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().remove("pick");
+    }
+    for decided in [true, false] {
+        data["quiet_confirmed"] = json!(decided);
+        let path = dir.join("session.json");
+        let bytes = serde_json::to_vec(&data).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let t = Take::load(&dir).unwrap();
+        assert_eq!(t.version, 2);
+        assert!(t.frames.iter().all(|f| f.included(t.plan.mode) == decided));
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn move_groups_cover_intro_transition_and_last_hold() {
+    let mut t = take();
+    t.frames = frames("R U");
+    t.marks = align::guided(&t.frames, "", "R U");
+    let boundary = t.marks[1].start_ms;
+    let first = t.frame_group(0).1;
+    assert_eq!(t.frames[first.end].ms, boundary);
+    assert_eq!(t.frame_group(first.end).1, first.end..t.frames.len());
+    t.plan.mode = Mode::Negative;
+    t.marks.clear();
+    t.plan.expected.clear();
+    t.frames[0].image = None;
+    t.frames[0].pick = Pick::Keep;
+    let dir = temp_dir();
+    let data = fs::read_to_string(t.export(&dir).unwrap()).unwrap();
+    assert_eq!(data.lines().count(), 2);
+    let frame: Value = serde_json::from_str(data.lines().last().unwrap()).unwrap();
+    assert!(frame["state"].is_null());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn keyboard_review_saves_and_advances_even_on_equal_timestamps() {
+    use crate::window::Screen;
+    use eframe::egui;
+    let dir = temp_dir();
+    let mut t = still();
+    t.frames[2].ms = t.frames[1].ms;
+    t.save(&dir).unwrap();
+    let mut studio = Studio::new(dir.clone(), None, Default::default(), Some(dir.clone()));
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    for key in [egui::Key::K, egui::Key::X, egui::Key::K] {
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let _ = ctx.run(input, |ctx| {
+            studio.show(ctx);
+        });
+    }
+    let saved = Take::load(&dir).unwrap();
+    assert_eq!(saved.frames[0].pick, Pick::Keep);
+    assert_eq!(saved.frames[1].pick, Pick::Skip);
+    assert_eq!(saved.frames[2].pick, Pick::Keep);
+    fs::remove_dir_all(dir).unwrap();
 }

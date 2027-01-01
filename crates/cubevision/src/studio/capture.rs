@@ -261,7 +261,7 @@ impl Capture {
             warnings.push("No cube detected. No crops saved.".into());
         }
         let mut take = Take {
-            version: 1,
+            version: 2,
             plan: self.plan,
             source,
             reader,

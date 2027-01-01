@@ -14,7 +14,7 @@ CPU alone. It is a technical showcase: clone it, build it, and see what it does 
 use (timer, reconstructions, community), use ChronoCube.
 
 > **Dataset Studio beta for Windows x64**
-> Download [cubevision-windows-x64.zip](https://github.com/10FX/cubevision/releases/download/v0.6.0-beta.1/cubevision-windows-x64.zip),
+> Download [cubevision-windows-x64.zip](https://github.com/10FX/cubevision/releases/download/v0.6.0-beta.2/cubevision-windows-x64.zip),
 > extract it to a new folder and run `cubevision.exe`. Select **Open Studio** and try **Single turns**.
 > The zip includes the v8 reader. See the [capture guide](docs/dataset-studio.md).
 > Real recordings need review. The [stable release](https://github.com/10FX/cubevision/releases/latest) still uses v7.
